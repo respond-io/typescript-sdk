@@ -11,7 +11,7 @@ export interface RespondIOConfig {
   apiToken: string;
   /** Base URL for API requests (default: https://api.respond.io/v2) */
   baseUrl?: string;
-  /** Maximum number of retry attempts for failed requests */
+  /** Maximum retries after the initial request (default: 3). Set to 0 to disable retries. */
   maxRetries?: number;
   /** Timeout for API requests in milliseconds */
   timeout?: number;
@@ -33,7 +33,7 @@ export class HTTPClient {
       },
       timeout: config.timeout || 30000,
     });
-    this.maxRetries = config.maxRetries || 3;
+    this.maxRetries = config.maxRetries ?? 3;
   }
 
   /**
@@ -88,12 +88,11 @@ export class HTTPClient {
       return response.data;
     } catch (error) {
       if (error instanceof AxiosError) {
-        if (
-          (error.response &&
-            (error.response.status === 429 || error.response.status >= 500) &&
-            attempt < this.maxRetries) ||
-          (!error.response && attempt < this.maxRetries)
-        ) {
+        const retryable =
+          !error.response ||
+          error.response.status === 429 ||
+          error.response.status >= 500;
+        if (retryable && attempt <= this.maxRetries) {
           const rateLimitInfo = error.response
             ? this.extractRateLimitInfo(error.response)
             : undefined;

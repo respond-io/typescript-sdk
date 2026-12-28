@@ -1,4 +1,4 @@
-import axios, { AxiosError } from 'axios';
+import axios, { AxiosError, AxiosResponse } from 'axios';
 import { HTTPClient } from '../src/client';
 import { RespondIOError } from '../src/errors';
 
@@ -11,7 +11,7 @@ describe('HTTPClient', () => {
 
   beforeEach(() => {
     mockAxios.create.mockReturnThis();
-    mockAxios.request.mockClear();
+    mockAxios.request.mockReset();
     client = new HTTPClient({
       apiToken: 'test-token',
       baseUrl: 'https://api.test.com',
@@ -65,6 +65,52 @@ describe('HTTPClient', () => {
         params: undefined,
         data: requestBody,
       });
+    });
+  });
+
+  describe('Retry limits', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it.each([
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [undefined, 4],
+    ])(
+      'counts retries after the initial request (maxRetries: %s)',
+      async (maxRetries, calls) => {
+        const http = new HTTPClient({ apiToken: 'test-token', maxRetries });
+        const error = new AxiosError('Unavailable');
+        error.response = {
+          status: 503,
+          data: { code: 503, message: 'Unavailable' },
+          headers: {},
+        } as AxiosResponse;
+        mockAxios.request.mockRejectedValue(error);
+
+        const result = expect(http.get('/test')).rejects.toMatchObject({
+          statusCode: 503,
+        });
+        await jest.runAllTimersAsync();
+        await result;
+        expect(mockAxios.request).toHaveBeenCalledTimes(calls);
+      }
+    );
+
+    it('does not retry network errors when maxRetries is zero', async () => {
+      const http = new HTTPClient({ apiToken: 'test-token', maxRetries: 0 });
+      mockAxios.request.mockRejectedValue(new AxiosError('Network error'));
+
+      const result = expect(http.get('/test')).rejects.toThrow(RespondIOError);
+      await jest.runAllTimersAsync();
+      await result;
+      expect(mockAxios.request).toHaveBeenCalledTimes(1);
     });
   });
 
